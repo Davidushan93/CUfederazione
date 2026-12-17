@@ -59,3 +59,25 @@ def send_telegram_report(
 
     if current_msg:
         _send_telegram_chunk(token, chat_id, current_msg)
+
+
+def send_error_alert(errors: list[str], date_label: str) -> None:
+    if not errors:
+        return
+
+    token = os.environ["TELEGRAM_BOT_TOKEN"]
+    chat_id = os.environ["TELEGRAM_CHAT_ID"]
+
+    lines = [
+        f"⚠️ <b>Avviso tecnico bot comunicati — {html.escape(date_label)}</b>",
+        "Alcuni controlli hanno dato errore (verranno ritentati automaticamente):",
+    ]
+    for err in errors[:8]:
+        lines.append(f"• {html.escape(err[:280])}")
+    if len(errors) > 8:
+        lines.append(f"<i>...e altri {len(errors) - 8} errori nei log GitHub Actions.</i>")
+
+    text = "\n".join(lines)
+    if len(text) > 3800:
+        text = text[:3800] + "..."
+    _send_telegram_chunk(token, chat_id, text)
