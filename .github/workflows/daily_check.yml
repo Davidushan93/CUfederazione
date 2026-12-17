@@ -2,10 +2,11 @@ name: Controllo Comunicati Pergolettese
 
 on:
   schedule:
-    # Doppio trigger UTC per coprire sia ora solare (UTC+1) che legale (UTC+2)
-    # verso le 08:00 italiane, evitando la coda delle :00
+    # Doppio trigger mattutino UTC per coprire ora solare (UTC+1) e legale (UTC+2)
     - cron: "55 5 * * *"
     - cron: "55 6 * * *"
+    # Trigger di paracadute pomeridiano se la mattina GitHub ritarda/salta
+    - cron: "37 13 * * *"
   workflow_dispatch:
 
 permissions:
