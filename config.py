@@ -14,11 +14,9 @@ Squadre/Categorie di nostro interesse diretto:
 """
 
 FIRST_RUN_LOOKBACK_DAYS = 3
-NORMAL_MAX_AGE_DAYS = 14
-IMAP_LOOKBACK_DAYS = 10
+NORMAL_MAX_AGE_DAYS = 21
+IMAP_LOOKBACK_DAYS = 14
 
-# Prova prima il modello Flash principale (20 req/giorno gratis),
-# poi scala automaticamente su Flash-Lite (centinaia di req/giorno gratis) se serve.
 GEMINI_MODELS = [
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
@@ -35,7 +33,6 @@ FIGC_SOURCES = [
     },
 ]
 
-# Rimossi i parametri data-il / data-dal / data-al dagli URL originali
 CRL_SOURCES = [
     {
         "name": "CR Lombardia - Comunicati CRL (Regionale)",
