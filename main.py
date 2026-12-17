@@ -16,7 +16,7 @@ from config import (
     IMAP_LOOKBACK_DAYS,
     NORMAL_MAX_AGE_DAYS,
 )
-from notifier import send_telegram_report
+from notifier import send_error_alert, send_telegram_report
 from scrapers import (
     SourceDocument,
     download_pdf,
@@ -55,18 +55,18 @@ def should_run_now(seen_data: dict) -> tuple[bool, str]:
     if event_name != "schedule":
         return True, today_str
 
-    # Da cron automatico: esegui solo nella finestra 07:30 - 08:45 ora italiana
-    # (gestisce automaticamente ora solare/legale ed eventuali ritardi dei server GitHub)
+    # Salta solo se parte prima delle 07:30 ora italiana (es. il cron delle 06:55 in inverno).
+    # Nessun limite massimo: se GitHub Actions ritarda di ore, esegue comunque!
     minutes_from_midnight = now_rome.hour * 60 + now_rome.minute
-    if not (7 * 60 + 30 <= minutes_from_midnight <= 8 * 60 + 45):
+    if minutes_from_midnight < 7 * 60 + 30:
         print(
             f"Run schedulata alle {now_rome.strftime('%H:%M')} Europe/Rome "
-            "(fuori finestra 07:30-08:45). Salto."
+            "(prima delle 07:30). Salto."
         )
         return False, today_str
 
     if seen_data.get("_last_schedule_date") == today_str:
-        print(f"Controllo automatico già eseguito oggi ({today_str}). Salto.")
+        print(f"Controllo automatico già completato oggi ({today_str}). Salto.")
         return False, today_str
 
     return True, today_str
@@ -90,6 +90,7 @@ def main() -> None:
     )
 
     all_docs: list[SourceDocument] = []
+    errors: list[str] = []
 
     for src in FIGC_SOURCES:
         try:
@@ -97,15 +98,19 @@ def main() -> None:
             print(f"[{src['name']}] Estratti {len(fetched)} elementi.")
             all_docs.extend(fetched)
         except Exception as e:
-            print(f"[ERRORE] {src['name']}: {e}")
+            err_msg = f"{src['name']}: {e}"
+            print(f"[ERRORE] {err_msg}")
+            errors.append(err_msg)
 
     for src in CRL_SOURCES:
         try:
-            fetched = fetch_crlombardia(src, max_entries=12)
+            fetched = fetch_crlombardia(src, max_entries=20)
             print(f"[{src['name']}] Estratti {len(fetched)} elementi.")
             all_docs.extend(fetched)
         except Exception as e:
-            print(f"[ERRORE] {src['name']}: {e}")
+            err_msg = f"{src['name']}: {e}"
+            print(f"[ERRORE] {err_msg}")
+            errors.append(err_msg)
 
     try:
         imap_host = os.getenv("IMAP_HOST", "imaps.aruba.it")
@@ -117,7 +122,9 @@ def main() -> None:
         print(f"[Email PR3] Estratti {len(fetched)} allegati PR3.")
         all_docs.extend(fetched)
     except Exception as e:
-        print(f"[ERRORE] Email PR3: {e}")
+        err_msg = f"Email PR3: {e}"
+        print(f"[ERRORE] {err_msg}")
+        errors.append(err_msg)
 
     findings: list[tuple[str, str, str, AnalysisResult]] = []
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -126,8 +133,6 @@ def main() -> None:
         if doc.item_id in seen_items:
             continue
 
-        # Se ha una data ed è più vecchio della soglia (es. > 3 giorni al primo avvio),
-        # lo marchiamo come già visto senza consumare chiamate Gemini.
         if doc.published_at is not None:
             pub_utc = (
                 doc.published_at.astimezone(timezone.utc)
@@ -138,8 +143,6 @@ def main() -> None:
                 seen_items[doc.item_id] = now_iso
                 continue
         elif is_first_run:
-            # Nel raro caso manchi la data su CRLombardia al primissimo avvio,
-            # evitiamo di processare roba potenzialmente vecchia: marchiamo visto.
             seen_items[doc.item_id] = now_iso
             continue
 
@@ -161,20 +164,30 @@ def main() -> None:
                 print(f"  -> RILEVANTE ({result.motivo})")
                 findings.append((doc.source_name, doc.title, doc.link_url, result))
             else:
-                print(f"  -> Non rilevante")
+                print("  -> Non rilevante")
 
         except Exception as e:
-            print(f"  -> Errore analisi {doc.item_id}: {e}")
-            # Non lo salvo in seen_items così ci riprova al giro dopo
+            err_msg = f"Analisi [{doc.source_name}] {doc.title}: {e}"
+            print(f"  -> Errore: {err_msg}")
+            errors.append(err_msg)
+
+    date_label = datetime.now(ROME_TZ).strftime("%d/%m/%Y")
 
     if findings:
-        date_label = datetime.now(ROME_TZ).strftime("%d/%m/%Y")
         send_telegram_report(findings, date_label)
         print(f"Inviato report Telegram con {len(findings)} segnalazioni.")
     else:
         print("Nessuna novità rilevante oggi: nessuna notifica inviata.")
 
-    if os.getenv("GITHUB_EVENT_NAME") == "schedule":
+    if errors:
+        try:
+            send_error_alert(errors, date_label)
+        except Exception as e:
+            print(f"Impossibile inviare alert errori su Telegram: {e}")
+
+    # Segna completata la giornata solo se non ci sono stati errori,
+    # così eventuale trigger pomeridiano riprova subito eventuali fallimenti.
+    if os.getenv("GITHUB_EVENT_NAME") == "schedule" and not errors:
         seen_data["_last_schedule_date"] = today_str
 
     save_seen(seen_data)
