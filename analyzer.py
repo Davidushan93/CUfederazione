@@ -68,9 +68,15 @@ ISTRUZIONI:
 """
 
 
-def _is_rate_limit_error(err: Exception) -> bool:
+def _is_retryable_or_model_error(err: Exception) -> bool:
     msg = str(err).lower()
-    return "429" in msg or "resource_exhausted" in msg or "quota" in msg
+    keywords = (
+        "429", "500", "502", "503", "504",
+        "resource_exhausted", "quota", "unavailable",
+        "overloaded", "deadline", "timeout", "timed out",
+        "internal", "connection",
+    )
+    return any(k in msg for k in keywords)
 
 
 def analyze_document(
@@ -123,17 +129,18 @@ def analyze_document(
                     return AnalysisResult.model_validate_json(response.text)
                 except Exception as e:
                     last_err = e
-                    if _is_rate_limit_error(e):
+                    if _is_retryable_or_model_error(e):
                         print(
-                            f"[Gemini] Limite/quota su {model_name} (tentativo {attempt+1}): {e}"
+                            f"[Gemini] Errore temporaneo/quota su {model_name} "
+                            f"(tentativo {attempt+1}): {e}"
                         )
                         if attempt == 0:
-                            time.sleep(10)
+                            time.sleep(8)
                             continue
-                        break
+                        break  # passa al modello successivo (es. flash-lite)
                     raise
 
-        raise RuntimeError(f"Tutti i modelli Gemini hanno esaurito la quota: {last_err}")
+        raise RuntimeError(f"Tutti i modelli Gemini hanno fallito: {last_err}")
 
     finally:
         if uploaded_file is not None:
